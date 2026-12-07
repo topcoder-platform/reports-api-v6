@@ -9,7 +9,10 @@ import { ConfigService } from "@nestjs/config";
 import { Pool } from "pg";
 import { SqlLoaderService } from "../../common/sql-loader.service";
 import { DbService } from "../../db/db.service";
-import { customerTypeLabel } from "../sales/sales-category.utils";
+import {
+  categoryValue,
+  customerTypeLabel,
+} from "../sales/sales-category.utils";
 import { SalesRowDto } from "../sales/sales-reports.dto";
 import {
   DashboardDateFilter,
@@ -26,6 +29,8 @@ import {
 } from "./dashboard-reports.service";
 import {
   SALES_ACCOUNT_CATEGORIES,
+  SALES_REVENUE_OFFERING_TYPES,
+  SalesCustomerRevenueDto,
   SalesDashboardChartDto,
   SalesDashboardDto,
   SalesDashboardQueryDto,
@@ -49,6 +54,8 @@ type PaymentRow = {
   customer_id: string | null;
   customer_label: string | null;
   amount: string;
+  booking_amount: string | null;
+  billing_account_id: string | null;
   members: string;
 };
 
@@ -238,7 +245,12 @@ export class SalesDashboardService implements OnModuleDestroy {
       case SalesDashboardSection.RevenueForecast:
         return this.revenue(range, query, section);
       case SalesDashboardSection.Payments:
-        return this.payments(range, query.portal === "sales");
+        return this.payments(
+          range,
+          query.portal === "sales",
+          false,
+          query.offeringType,
+        );
       case SalesDashboardSection.TaasPayments:
         return this.payments(range, false, true);
       case SalesDashboardSection.Talent:
@@ -541,43 +553,70 @@ export class SalesDashboardService implements OnModuleDestroy {
           ]
             .map((label) => categoryColumn(report, label))
             .find((index) => index >= 0) ?? -1);
-    const customerRevenue =
-      customerIndex >= 0
-        ? revenueBreakdown(
-            range,
-            entries,
-            (entry) =>
-              categoryLabel(entry.row, customerIndex) || "Unknown customer",
-            {
-              id: "revenue-customer-all",
-              title: "Revenue Customer-Wise",
-              description: `All customers by ${report.columns[customerIndex].label}, with monthly revenue and annual totals.`,
-            },
-            Infinity,
-          )
-        : undefined;
     const accountCategoryIndex = categoryColumn(report, /^account category$/i);
-    const customerRevenueByAccountCategory =
-      customerIndex >= 0 && accountCategoryIndex >= 0
+    // Build each matrix from matching detail rows, so customers with multiple
+    // offerings contribute only the selected offering's recognized revenue.
+    const customerMatrices = (
+      scopedEntries: RevenueEntry[],
+    ): SalesCustomerRevenueDto => {
+      if (customerIndex < 0) return {};
+      const matrix = (rows: RevenueEntry[], description: string) =>
+        revenueBreakdown(
+          range,
+          rows,
+          (entry) =>
+            categoryLabel(entry.row, customerIndex) || "Unknown customer",
+          {
+            id: "revenue-customer-all",
+            title: "Revenue Customer-Wise",
+            description,
+          },
+          Infinity,
+        );
+      return {
+        customerRevenue: matrix(
+          scopedEntries,
+          `All customers by ${report.columns[customerIndex].label}, with monthly revenue and annual totals.`,
+        ),
+        customerRevenueByAccountCategory:
+          accountCategoryIndex >= 0
+            ? Object.fromEntries(
+                SALES_ACCOUNT_CATEGORIES.map((category) => [
+                  category,
+                  matrix(
+                    scopedEntries.filter(
+                      (entry) =>
+                        categoryLabel(entry.row, accountCategoryIndex)
+                          .replace(/\s*-\s*ignore$/i, "")
+                          .toLowerCase() === category.toLowerCase(),
+                    ),
+                    `Customer revenue for ${category}.`,
+                  ),
+                ]),
+              )
+            : undefined,
+      };
+    };
+    const { customerRevenue, customerRevenueByAccountCategory } =
+      customerMatrices(entries);
+    const offeringIndex = columns.offering
+      ? report.columns.findIndex((column) => column.id === columns.offering)
+      : categoryColumn(report, CATEGORY_LABELS.offering);
+    const customerRevenueByOfferingType =
+      customerIndex >= 0 && offeringIndex >= 0
         ? Object.fromEntries(
-            SALES_ACCOUNT_CATEGORIES.map((category) => [
-              category,
-              revenueBreakdown(
-                range,
-                entries.filter(
-                  (entry) =>
-                    categoryLabel(entry.row, accountCategoryIndex)
-                      .replace(/\s*-\s*ignore$/i, "")
-                      .toLowerCase() === category.toLowerCase(),
-                ),
-                (entry) =>
-                  categoryLabel(entry.row, customerIndex) || "Unknown customer",
-                {
-                  id: "revenue-customer-all",
-                  title: "Revenue Customer-Wise",
-                  description: `Customer revenue for ${category}.`,
-                },
-                Infinity,
+            SALES_REVENUE_OFFERING_TYPES.map((offering) => [
+              offering,
+              customerMatrices(
+                entries.filter((entry) => {
+                  const label = categoryValue(
+                    offeringLabel(entry.row, offeringIndex, projectIndex),
+                  );
+                  return (
+                    (label === "topgear ops" ? "topgear" : label) ===
+                    categoryValue(offering)
+                  );
+                }),
               ),
             ]),
           )
@@ -590,6 +629,10 @@ export class SalesDashboardService implements OnModuleDestroy {
       ...charts,
       ...(customerRevenue ? [customerRevenue] : []),
       ...Object.values(customerRevenueByAccountCategory ?? {}),
+      ...Object.values(customerRevenueByOfferingType ?? {}).flatMap((scope) => [
+        ...(scope.customerRevenue ? [scope.customerRevenue] : []),
+        ...Object.values(scope.customerRevenueByAccountCategory ?? {}),
+      ]),
     ].forEach((chart) =>
       chart.months.forEach((month) =>
         Object.keys(month.values).forEach((key) => {
@@ -609,6 +652,7 @@ export class SalesDashboardService implements OnModuleDestroy {
       charts,
       customerRevenue,
       customerRevenueByAccountCategory,
+      customerRevenueByOfferingType,
       notices,
       filterOptions: filtered.options,
     };
@@ -661,6 +705,7 @@ export class SalesDashboardService implements OnModuleDestroy {
    * @param range Half-open UTC reporting range.
    * @param customerOnly Excludes internal Topcoder and payments without a linked customer in Sales.
    * @param taasOnly Selects only TaaS payments; otherwise TaaS is excluded from Topcoder payments.
+   * @param offeringTypes Exact offering selections (OR); empty includes all offerings, including unknowns.
    * @returns Payment values, distinct members per type, top-five customer chart and an ungrouped customer table.
    * @throws Propagates database errors.
    */
@@ -668,11 +713,41 @@ export class SalesDashboardService implements OnModuleDestroy {
     range: DashboardDateRange,
     customerOnly: boolean,
     taasOnly = false,
+    offeringTypes: string[] = [],
   ): Promise<SalesDashboardDto> {
-    const rows = await this.db.query<PaymentRow>(
-      this.sql.load("reports/dashboard/sales-payments.sql"),
-      [range.startDate, range.endDate, customerOnly, taasOnly],
-    );
+    const sql = this.sql.load("reports/dashboard/sales-payments.sql");
+    const params = [range.startDate, range.endDate, customerOnly, taasOnly];
+    let rows = await this.db.query<PaymentRow>(sql, [...params, null]);
+    const notices: string[] = [];
+    let offeringOptions: string[] = [];
+    if (!taasOnly) {
+      const accounts = rows
+        .filter((row) => row.kind === "billing-account")
+        .map((row) => row.billing_account_id!);
+      try {
+        const offerings = accounts.length
+          ? await this.sales.getBillingAccountOfferings(accounts)
+          : new Map<string, string>();
+        const label = (account: string) => offerings.get(account) ?? "Unknown";
+        offeringOptions = [...new Set(accounts.map(label))].sort();
+        if (offeringTypes.length) {
+          const selected = new Set(offeringTypes);
+          const billingAccounts = accounts.filter((account) =>
+            selected.has(label(account)),
+          );
+          rows = await this.db.query<PaymentRow>(sql, [
+            ...params,
+            billingAccounts,
+          ]);
+        }
+      } catch (error) {
+        // Never return unfiltered amounts when an offering selection cannot be resolved.
+        if (offeringTypes.length) throw error;
+        notices.push(
+          "Offering type details are unavailable. All payment offerings are included.",
+        );
+      }
+    }
     if (taasOnly) {
       const chart = monthlyChart(range, {
         id: "taas-payments",
@@ -791,6 +866,13 @@ export class SalesDashboardService implements OnModuleDestroy {
         .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
         .map(([key, label]) => ({ key, label })),
     });
+    const customerBookingCosts = monthlyChart(range, {
+      ...customerPayments,
+      id: "booking-customer-all",
+      title: "Monthly booking costs by customer",
+      description:
+        "Member payments plus challenge fees for the same customers and payment events.",
+    });
     rows.forEach((row) => {
       if (row.kind === "type") {
         charts.forEach((chart, index) => {
@@ -808,6 +890,15 @@ export class SalesDashboardService implements OnModuleDestroy {
         if (fullMonth)
           fullMonth.values[key] =
             (fullMonth.values[key] ?? 0) + Number(row.amount);
+        const bookingMonth = customerBookingCosts.months.find(
+          (m) => m.month === row.month,
+        );
+        if (bookingMonth) {
+          bookingMonth.values[key] =
+            row.booking_amount == null || bookingMonth.values[key] === null
+              ? null
+              : (bookingMonth.values[key] ?? 0) + Number(row.booking_amount);
+        }
         const selected = top.some((c) => c.key === key) ? key : "other";
         const month = customerChart.months.find((m) => m.month === row.month);
         if (month)
@@ -818,7 +909,22 @@ export class SalesDashboardService implements OnModuleDestroy {
     return {
       charts: [...charts, customerChart],
       customerPayments,
-      notices: [],
+      customerBookingCosts,
+      filterOptions: {
+        offeringType: offeringOptions,
+        dealCategory: [],
+        customerType: [],
+      },
+      notices: [
+        ...notices,
+        ...(rows.some(
+          (row) => row.kind === "customer" && row.booking_amount === null,
+        )
+          ? [
+              "Some challenge fees are unavailable. Affected customer/month booking costs are unknown; totals include known values only.",
+            ]
+          : []),
+      ],
     };
   }
 

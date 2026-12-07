@@ -13,8 +13,8 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import { PermissionsGuard } from "src/auth/guards/permissions.guard";
-import { ResponseDto } from "src/dto/api-response.dto";
+import { PermissionsGuard } from "../../auth/guards/permissions.guard";
+import { ResponseDto } from "../../dto/api-response.dto";
 import { PaymentsReportResponse } from "../sfdc/sfdc-reports.dto";
 import { Scopes } from "../../auth/decorators/scopes.decorator";
 import { Scopes as AppScopes } from "../../app-constants";
@@ -27,6 +27,10 @@ import {
   SubmissionLinksQueryDto,
 } from "./dtos/submission-links.dto";
 import { ChallengeUsersPathParamDto } from "./dtos/challenge-users.dto";
+import {
+  AiAssistedSubmissionDto,
+  AiAssistedSubmissionsQueryDto,
+} from "./dtos/ai-assisted-submissions.dto";
 
 @ApiTags("Challenges Reports")
 @ApiProduces("application/json", "text/csv")
@@ -84,6 +88,25 @@ export class ChallengesReportsController {
   async getSubmissionLinks(@Query() query: SubmissionLinksQueryDto) {
     const report = await this.reportsService.getSubmissionLinks(query);
     return report;
+  }
+
+  @Get("/ai-assisted-submissions")
+  @UseGuards(PermissionsGuard)
+  @Scopes(AppScopes.AllReports, AppScopes.Challenge.AiAssistedSubmissions)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      "Return submissions whose submitters answered the AI-usage question",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Export successful.",
+    type: ResponseDto<AiAssistedSubmissionDto[]>,
+  })
+  async getAiAssistedSubmissions(
+    @Query() query: AiAssistedSubmissionsQueryDto,
+  ) {
+    return this.reportsService.getAiAssistedSubmissions(query);
   }
 
   @Get("/:challengeId/registered-users")

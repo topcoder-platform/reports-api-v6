@@ -1,4 +1,5 @@
-ARG NODE_VERSION=26.12.1
+# syntax=docker/dockerfile:1.7
+ARG NODE_VERSION=26.13.1
 ARG PNPM_VERSION=11.15.1
 
 # ---- Build Base Stage ----
@@ -38,7 +39,7 @@ WORKDIR /usr/src/app
 # Alpine replaces old package revisions; constrain Node to the builder's major
 # version while allowing supported minor/patch releases and packaging revisions.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache ca-certificates "nodejs-current~${NODE_VERSION%%.*}" \
+    && apk add --no-cache 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0' ca-certificates 'nodejs-current~26.13.1' \
     && addgroup -S -g 10001 app \
     && adduser -S -D -u 10001 -G app -h /home/app app
 
@@ -53,6 +54,10 @@ COPY --from=build --chown=app:app /usr/src/app/node_modules ./node_modules
 EXPOSE 3000
 
 # Do not grant report execution or database access through the container user.
+# Public RDS roots for verified PostgreSQL connections.
+ADD --checksum=sha256:b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77 --chmod=0444 \
+    https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem /etc/ssl/certs/rds-us-east-1.pem
+
 USER app
 
 # The command to run the application
