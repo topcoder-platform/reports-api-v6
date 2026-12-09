@@ -15,5 +15,13 @@
   "branch": "develop",
   "images": {
     "reports-api-v6": "reports-api-v6"
+  },
+  "imageUsers": {
+    "reports-api-v6": "app"
+  },
+  "devJwtParameters": {
+    "reports-api-v6": [
+      "/config/common/global-appvar/JWT_ISSUER_POLICIES"
+    ]
   }
 }
