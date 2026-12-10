@@ -1,5 +1,11 @@
 # reports-api-v6 — Data flow and classification
 
+## Personally identifiable information (PII)
+
+**Member and identity reports.** Report results can include handle, first and last name, email, country and user ID. Member search can return a full name, profile-photo URL and member-linked professional attributes. The columns depend on the report and caller permissions. [identity-users.dto.ts](../src/reports/identity/dtos/identity-users.dto.ts) · [member-search-response.dto.ts](../src/reports/member/dto/member-search-response.dto.ts)
+
+**Financial exports.** Reports that associate a payment or accrual with a member are restricted financial PII. JSON responses and downloaded CSVs retain the classification of the selected columns. Redact or omit identifiers when sharing examples and reconciliation totals. [payment-reports.service.ts](../src/reports/payment/payment-reports.service.ts) · [README.md](../README.md)
+
 ## Data in motion
 
 Select the report handler, authorize its audience and validate filters. Execute the report against its configured data sources. Serialize the permitted projection to JSON or, where supported, CSV. A later run can change as upstream transactions commit.
