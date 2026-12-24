@@ -347,6 +347,25 @@ describe("SfdcReportsService - getPaymentsReport", () => {
     expect(paymentsSql).not.toContain("DATE_TRUNC('day', $8::timestamptz)");
   });
 
+  it("reports each installment's share instead of the repeated winning total", () => {
+    const paymentsSql = readFileSync(
+      join(__dirname, "../../../sql/reports/sfdc/payments.sql"),
+      "utf8",
+    );
+
+    expect(paymentsSql).toContain(
+      "COALESCE(p.gross_amount, p.total_amount) AS payment_amount",
+    );
+    expect(paymentsSql).toContain('payment_amount as "paymentAmount"');
+    expect(paymentsSql).toContain(
+      "($9::numeric IS NULL OR payment_amount >= $9::numeric)",
+    );
+    expect(paymentsSql).toContain(
+      "($10::numeric IS NULL OR payment_amount <= $10::numeric)",
+    );
+    expect(paymentsSql).not.toMatch(/total_amount\s+as\s+"paymentAmount"/i);
+  });
+
   it("returns offset-bearing New York payment timestamps", () => {
     const paymentsSql = readFileSync(
       join(__dirname, "../../../sql/reports/sfdc/payments.sql"),
@@ -1155,6 +1174,24 @@ describe("SfdcReportsService - getBaFeesReport", () => {
       );
       expect(baFeesSql).not.toContain("p.created_at <= $2::timestamptz");
       expect(baFeesSql).not.toContain("DATE_TRUNC('day', $2::timestamptz)");
+    },
+  );
+
+  it.each(["ba-fees.sql", "ba-fees-monthly.sql"])(
+    "sums installment shares instead of repeated winning totals in %s",
+    (fileName) => {
+      const baFeesSql = readFileSync(
+        join(__dirname, `../../../sql/reports/sfdc/${fileName}`),
+        "utf8",
+      );
+
+      expect(baFeesSql).toContain(
+        "COALESCE(p.gross_amount, p.total_amount) AS member_payment_amount",
+      );
+      expect(baFeesSql).toContain(
+        'COALESCE(SUM(fp.member_payment_amount), 0) AS "totalMemberPayments"',
+      );
+      expect(baFeesSql).not.toContain("SUM(fp.total_amount)");
     },
   );
 

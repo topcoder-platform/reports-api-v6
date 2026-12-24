@@ -2,7 +2,9 @@ WITH filtered_payments AS (
   SELECT
     p.billing_account,
     p.challenge_fee,
-    p.total_amount,
+    -- Legacy split winnings repeat the full winning in total_amount on every
+    -- installment row; gross_amount is each row's share.
+    COALESCE(p.gross_amount, p.total_amount) AS member_payment_amount,
     p.created_at,
     CASE p.payment_status
       WHEN 'PROCESSING' THEN 'Entered into payment system'
@@ -44,7 +46,7 @@ latest_status AS (
 SELECT
   fp.billing_account AS "billingAccountId",
   COALESCE(SUM(fp.challenge_fee), 0) AS "totalFees",
-  COALESCE(SUM(fp.total_amount), 0) AS "totalMemberPayments",
+  COALESCE(SUM(fp.member_payment_amount), 0) AS "totalMemberPayments",
   ls.payment_status_desc AS "currentPaymentStatus"
 FROM filtered_payments fp
 LEFT JOIN latest_status ls ON ls.billing_account = fp.billing_account

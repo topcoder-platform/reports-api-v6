@@ -347,6 +347,10 @@ export class PaymentsReportResponse {
   winnerLastName: string;
   isTask: boolean;
   challengeFee: number;
+  @ApiProperty({
+    description:
+      "Member payment amount for this payment row from finance.payment.gross_amount, falling back to total_amount. Split installment winnings report each installment's share, so the rows sum to the winning total.",
+  })
   paymentAmount: number;
   @ApiProperty({
     description:
@@ -906,7 +910,7 @@ export class BaFeesReportResponse {
 
   @ApiProperty({
     description:
-      "Total member payments summed from finance.payment.total_amount for the filtered billing account",
+      "Total member payments for the filtered billing account, summed per payment row from finance.payment.gross_amount (falling back to total_amount) so split installment winnings are counted once",
     example: 980.75,
   })
   totalMemberPayments: number;
