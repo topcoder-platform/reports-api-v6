@@ -5,7 +5,10 @@ WITH resolved_payment_references AS (
         p.billing_account,
         p.payment_status,
         p.challenge_fee,
-        p.total_amount,
+        -- Legacy split winnings have one row per installment, and every row
+        -- repeats the full winning in total_amount. gross_amount is this
+        -- row's share, so summing report rows does not double count.
+        COALESCE(p.gross_amount, p.total_amount) AS payment_amount,
         w.external_id,
         w.winner_id,
         w.category,
@@ -54,7 +57,7 @@ SELECT
     billing_account as "billingAccountId",
     payment_status as "paymentStatus",
     challenge_fee as "challengeFee",
-    total_amount as "paymentAmount", -- Looker cost_transaction.member_payments
+    payment_amount as "paymentAmount", -- Looker cost_transaction.member_payments, per installment
     external_id as "challengeId",
     category,
     (category = 'TASK_PAYMENT') AS "isTask",
@@ -89,8 +92,8 @@ WHERE
             (($8::date + 1)::timestamp AT TIME ZONE 'America/New_York') AT TIME ZONE 'UTC'
         )
     )
-    AND ($9::numeric IS NULL OR total_amount >= $9::numeric)
-    AND ($10::numeric IS NULL OR total_amount <= $10::numeric)
+    AND ($9::numeric IS NULL OR payment_amount >= $9::numeric)
+    AND ($10::numeric IS NULL OR payment_amount <= $10::numeric)
     AND ($11::text[] IS NULL OR reported_challenge_status::text = ANY($11::text[]))
     AND ($12::text[] IS NULL OR payment_status::text = ANY($12::text[]))
 ORDER BY created_at DESC

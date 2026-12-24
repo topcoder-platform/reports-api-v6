@@ -3,7 +3,9 @@ WITH filtered_payments AS (
     p.payment_id,
     p.billing_account,
     p.challenge_fee,
-    p.total_amount,
+    -- Legacy split winnings repeat the full winning in total_amount on every
+    -- installment row; gross_amount is each row's share.
+    COALESCE(p.gross_amount, p.total_amount) AS member_payment_amount,
     p.created_at,
     CASE p.payment_status
       WHEN 'PROCESSING' THEN 'Entered into payment system'
@@ -46,7 +48,7 @@ SELECT
   fp.billing_account AS "billingAccountId",
   TO_CHAR(DATE_TRUNC('month', fp.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/New_York'), 'YYYY-MM') AS "month",
   COALESCE(SUM(fp.challenge_fee), 0) AS "totalFees",
-  COALESCE(SUM(fp.total_amount), 0) AS "totalMemberPayments",
+  COALESCE(SUM(fp.member_payment_amount), 0) AS "totalMemberPayments",
   COUNT(fp.payment_id) AS "paymentCount",
   MIN(fp.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/New_York')::date AS "earliestPaymentDate",
   MAX(fp.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/New_York')::date AS "latestPaymentDate",
